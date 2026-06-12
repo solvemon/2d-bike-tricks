@@ -20,8 +20,11 @@ Crashing is soft — you lose your combo, not your run.
   which is what makes flips feel direct and controllable.
 - **Terrain:** a pure function `height(x)` built from three octaves of slope-bounded
   value noise. This gives the two headline guarantees for free:
-  - *Always passable* — octave amplitudes are tuned so worst-case slope ≈ 45°,
-    measured max in tests ≈ 0.67 (34°). No walls, no overhangs, always continuous.
+  - *Always passable* — measured worst-case slope ≈ 1.6 (58°), and a low-gear
+    drive boost below 8 m/s gives more acceleration (26 m/s²) than gravity (19),
+    so every slope is climbable even from a standstill. No walls, no overhangs,
+    always continuous. A scripted full-throttle rider is airborne ~46% of the
+    time and never loses ground over 3-minute runs across 10 seeds.
   - *Infinite with zero memory growth* — nothing is ever stored, so nothing needs
     to be freed. Each frame samples only the visible x-range; off-screen track
     simply doesn't exist.

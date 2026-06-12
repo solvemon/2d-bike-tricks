@@ -41,9 +41,9 @@ function makeTerrain(seed) {
         const ramp = clamp((x - 10) / 55, 0, 1);
         let e = 0;
         e += noise(x, 85, 101) * 10;
-        e += noise(x, 34, 202) * 7;
-        e += noise(x, 14, 303) * 2.6;
-        e += noise(x, 6.5, 404) * 0.7;
+        e += noise(x, 32, 202) * 8.5;
+        e += noise(x, 13, 303) * 3.4;
+        e += noise(x, 6.5, 404) * 0.9;
         return -e * ramp; // y-down: higher ground = smaller y
     }
 
@@ -61,6 +61,8 @@ const P = {
     wheelBase: 1.55,
     gravity: 19,        // soft, floaty arcade gravity = longer airs
     drive: 17,          // ground acceleration (m/s^2)
+    lowGear: 9,         // extra drive that fades out by 8 m/s; drive+lowGear > gravity
+                        // guarantees every slope is climbable from a standstill
     maxDriveSpeed: 26,  // drive stops helping past this; gravity/boost still can
     brake: 8,           // tangential velocity damping rate while braking (1/s)
     rollFriction: 0.3,  // rolling resistance rate (1/s)
@@ -87,11 +89,22 @@ class Sim {
         this.spawn(4);
     }
 
-    spawn(x) {
+    spawn(x, v = 0) {
+        // seat the bike along the ground tangent: placing each wheel at its
+        // own ground height on a slope violates the rigid wheelbase and the
+        // constraint solver catapults the bike when it snaps back
         const t = this.terrain;
+        const s = t.slopeAt(x);
+        const l = Math.hypot(1, s);
+        const nx = s / l, ny = -1 / l;
+        const tx = 1 / l, ty = s / l;
         const r = P.wheelRadius;
-        this.rear = this.makeWheel(x, t.heightAt(x) - r);
-        this.front = this.makeWheel(x + P.wheelBase, t.heightAt(x + P.wheelBase) - r);
+        this.rear = this.makeWheel(x + nx * r, t.heightAt(x) + ny * r);
+        this.front = this.makeWheel(this.rear.x + tx * P.wheelBase, this.rear.y + ty * P.wheelBase);
+        for (const w of [this.rear, this.front]) {
+            w.px = w.x - tx * v * this.lastH;
+            w.py = w.y - ty * v * this.lastH;
+        }
         this.airborne = false;
         this.airTime = 0;
         this.spinAccum = 0;
@@ -145,7 +158,7 @@ class Sim {
         let rax = 0, ray = P.gravity;
         let fax = 0, fay = P.gravity;
 
-        if (grounded && input.throttle && this.crashTimer <= 0) {
+        if (grounded && input.throttle) {
             const cx = (rear.x + front.x) / 2;
             const s = t.slopeAt(cx);
             const l = Math.hypot(1, s);
@@ -153,8 +166,9 @@ class Sim {
             const vx = (rear.x - rear.px + front.x - front.px) / (2 * h);
             const fwd = vx * tx + ((rear.y - rear.py + front.y - front.py) / (2 * h)) * ty;
             if (fwd < P.maxDriveSpeed) {
-                rax += tx * P.drive; ray += ty * P.drive;
-                fax += tx * P.drive; fay += ty * P.drive;
+                const a = P.drive + P.lowGear * (1 - clamp(fwd / 8, 0, 1));
+                rax += tx * a; ray += ty * a;
+                fax += tx * a; fay += ty * a;
             }
         }
 
@@ -223,17 +237,21 @@ class Sim {
             return;
         }
 
+        // velocity BEFORE projection — projecting first would turn the
+        // position correction into a huge injected velocity (verlet reads
+        // any position jump as motion), catapulting the bike on deep contacts
+        let vx = w.x - w.px, vy = w.y - w.py;
+
         // push out along the normal
         const pen = P.wheelRadius - dist;
         w.x += nx * pen;
         w.y += ny * pen;
 
         // remove inward normal velocity, damp tangential (rolling friction / brake)
-        let vx = w.x - w.px, vy = w.y - w.py;
         const vn = vx * nx + vy * ny;
         if (vn < 0) {
-            vx -= vn * nx * 1.0;
-            vy -= vn * ny * 1.0;
+            vx -= vn * nx;
+            vy -= vn * ny;
         }
         const friction = (input.brake ? P.brake : P.rollFriction) * this.lastH;
         const tx = -ny, ty = nx;
@@ -387,25 +405,16 @@ class Sim {
     }
 
     crash() {
-        this.crashTimer = 1.0;
+        this.crashTimer = 0.6;
         this.comboCount = 0;
         this.comboTimer = 0;
         const c = this.center();
         this.events.push({ type: 'crash', x: c.x, y: c.y });
 
-        // soft respawn: upright on the ground, keep a little momentum
-        const t = this.terrain;
-        const r = P.wheelRadius;
-        const vx = Math.max(2, (this.rear.x - this.rear.px) / this.lastH * 0.3);
-        const x0 = c.x;
-        this.rear = this.makeWheel(x0, t.heightAt(x0) - r);
-        this.front = this.makeWheel(x0 + P.wheelBase, t.heightAt(x0 + P.wheelBase) - r);
-        this.rear.px = this.rear.x - vx * this.lastH;
-        this.front.px = this.front.x - vx * this.lastH;
-        this.airborne = false;
-        this.airTime = 0;
-        this.spinAccum = 0;
-        this.prevAngle = this.angle();
+        // soft respawn: upright on the ground, keep decent momentum so a
+        // crash on a steep climb never strands you sliding back downhill
+        const v = Math.max(6, (this.rear.x - this.rear.px) / this.lastH * 0.3);
+        this.spawn(c.x, v);
     }
 }
 
